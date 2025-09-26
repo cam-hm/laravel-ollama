@@ -50,11 +50,15 @@ class OllamaHttpClient implements OllamaClientContract
 
     public function embed(string|array $input, array $opts = []): array
     {
+        // Mask the input before sending it.
+        $input = is_string($input) ? $this->mask($input) : array_map([$this, 'mask'], $input);
+
         $res = Http::timeout($this->timeout())->post($this->base().'/api/embeddings', [
             'model' => $opts['model'] ?? $this->embedModel(),
             'input' => $input,
         ]);
         $res->throw();
+
         return $res->json('embedding') ?? $res->json('embeddings') ?? [];
     }
 
