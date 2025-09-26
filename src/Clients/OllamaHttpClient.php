@@ -55,7 +55,7 @@ class OllamaHttpClient implements OllamaClientContract
 
         $res = Http::timeout($this->timeout())->post($this->base().'/api/embeddings', [
             'model' => $opts['model'] ?? $this->embedModel(),
-            'input' => $input,
+            'prompt' => $input,
         ]);
         $res->throw();
 
@@ -71,12 +71,19 @@ class OllamaHttpClient implements OllamaClientContract
             'stream' => true,
         ], $opts);
 
-        Http::timeout($this->timeout())
+        // Give streaming requests a much longer timeout (e.g., 300 seconds)
+        $response = Http::timeout(300)
             ->withOptions(['stream' => true])
             ->post($this->base().'/api/generate', $payload)
             ->throw()
-            ->getBody()
-            ->each(function ($chunk) use ($onChunk) { $onChunk($chunk); });
+            ->toPsrResponse();
+
+        $stream = $response->getBody();
+
+        while (!$stream->eof()) {
+            $chunk = $stream->read(1024);
+            $onChunk($chunk);
+        }
     }
 
     public function json(string $instruction, array $opts = [], ?array $schema = null): array
