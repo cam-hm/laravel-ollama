@@ -71,18 +71,36 @@ class OllamaHttpClient implements OllamaClientContract
             'stream' => true,
         ], $opts);
 
-        // Give streaming requests a much longer timeout (e.g., 300 seconds)
         $response = Http::timeout(300)
             ->withOptions(['stream' => true])
             ->post($this->base().'/api/generate', $payload)
             ->throw()
             ->toPsrResponse();
 
-        $stream = $response->getBody();
+        $body = $response->getBody();
+        $buffer = '';
 
-        while (!$stream->eof()) {
-            $chunk = $stream->read(1024);
-            $onChunk($chunk);
+        while (!$body->eof()) {
+            // Read a small chunk from the stream and add it to our buffer
+            $buffer .= $body->read(1024);
+
+            // Check if the buffer contains a newline character
+            while (($pos = strpos($buffer, "\n")) !== false) {
+                // Extract a single line (a complete JSON object)
+                $line = substr($buffer, 0, $pos);
+                // Remove that line from the buffer
+                $buffer = substr($buffer, $pos + 1);
+
+                // If the line is not empty, process it
+                if (trim($line) !== '') {
+                    $onChunk($line);
+                }
+            }
+        }
+
+        // Process any final data left in the buffer after the stream ends
+        if (trim($buffer) !== '') {
+            $onChunk($buffer);
         }
     }
 
