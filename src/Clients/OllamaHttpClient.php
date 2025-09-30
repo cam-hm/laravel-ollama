@@ -30,21 +30,52 @@ class OllamaHttpClient implements OllamaClientContract
         return $res->json('response', '');
     }
 
-    public function chat(array $messages, array $opts = []): string
+    public function chat(array $messages, array $opts = []): string|iterable
     {
         if (($this->cfg['mask_pii'] ?? true)) {
-            foreach ($messages as &$m) $m['content'] = PiiMasker::mask($m['content'] ?? '', $this->cfg['pii_patterns']);
+            foreach ($messages as &$m) {
+                if (isset($m['content'])) {
+                    $m['content'] = PiiMasker::mask($m['content'], $this->cfg['pii_patterns']);
+                }
+            }
         }
+
+        $isStreaming = $opts['stream'] ?? false;
+
         $payload = array_merge([
             'model'    => $opts['model'] ?? $this->defaultModel(),
             'messages' => $messages,
-            'stream'   => false,
+            'stream'   => $isStreaming,
         ], $opts);
 
-        $res = Http::timeout($this->timeout())->post($this->base().'/api/chat', $payload);
-        $res->throw();
-        return data_get($res->json(), 'message.content')
-            ?? data_get($res->json(), 'choices.0.message.content')
+        $response = Http::timeout(300)
+            ->withOptions(['stream' => $isStreaming])
+            ->post($this->base().'/api/chat', $payload)
+            ->throw();
+
+        if ($isStreaming) {
+            $stream = $response->toPsrResponse()->getBody();
+            $buffer = '';
+
+            return (function () use ($stream, &$buffer) {
+                while (!$stream->eof()) {
+                    $buffer .= $stream->read(1024);
+                    while (($pos = strpos($buffer, "\n")) !== false) {
+                        $line = substr($buffer, 0, $pos);
+                        $buffer = substr($buffer, $pos + 1);
+                        if (trim($line) !== '') {
+                            yield $line;
+                        }
+                    }
+                }
+                if (trim($buffer) !== '') {
+                    yield $buffer;
+                }
+            })();
+        }
+
+        return data_get($response->json(), 'message.content')
+            ?? data_get($response->json(), 'choices.0.message.content')
             ?? '';
     }
 
